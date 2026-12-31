@@ -1,0 +1,30 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      s3:
+        image: motoserver/moto:latest
+        ports: ["5000:5000"]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: curl --retry 10 --retry-connrefused --retry-delay 1 -fsS -X PUT http://localhost:5000/shardrive-test
+      - run: npm test
+        env:
+          AWS_ACCESS_KEY_ID: test
+          AWS_SECRET_ACCESS_KEY: test
+          S3_TEST_ENDPOINT: http://localhost:5000
+          S3_TEST_BUCKET: shardrive-test
+      - run: npm run build
+      - run: npm run typecheck
