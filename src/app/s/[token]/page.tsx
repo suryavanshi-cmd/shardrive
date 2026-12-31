@@ -17,16 +17,32 @@ export default async function Shared({ params }: { params: Promise<{ token: stri
     shared = await (await engine()).openShare(token);
   } catch (error) {
     if (!(error instanceof AppError)) throw error;
-    return <main className="shared"><h1>This link does not work</h1><p>It may have expired or been turned off. Ask the sender for a new one.</p></main>;
+    return (
+      <main className="shared">
+        <h1>This link does not work</h1>
+        <p>It may have expired or been turned off. Ask the sender for a new one.</p>
+      </main>
+    );
   }
   const url = `/api/shared/${token}`;
   return (
     <main className="shared">
       <header>
-        <div><h1>{shared.node.name}</h1><p className="muted">{bytes(shared.version.size)}, available until {new Date(shared.expires).toUTCString().slice(5, 16)}</p></div>
-        <a className="button primary" href={`${url}?download`}>Download</a>
+        <div>
+          <h1>{shared.node.name}</h1>
+          <p className="muted">
+            {bytes(shared.version.size)}, available until {new Date(shared.expires).toUTCString().slice(5, 16)}
+          </p>
+        </div>
+        <a className="button primary" href={`${url}?download`}>
+          Download
+        </a>
       </header>
-      {/^text\//.test(shared.version.mime) ? <iframe src={url} title={shared.node.name} /> : <Preview url={url} name={shared.node.name} mime={shared.version.mime} />}
+      {/^text\//.test(shared.version.mime) ? (
+        <iframe src={url} title={shared.node.name} />
+      ) : (
+        <Preview url={url} name={shared.node.name} mime={shared.version.mime} />
+      )}
     </main>
   );
 }

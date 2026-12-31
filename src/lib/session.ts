@@ -19,10 +19,16 @@ interface Session {
 
 function toWorkspace(session: Session): Workspace {
   if (session.kind === "owner") {
-    return { key: "user/owner", kind: "owner", quota: number("OWNER_QUOTA_MB", 700) * MB, maxNodes: 5000 };
+    return {
+      key: "user/owner",
+      kind: "owner",
+      quota: number("OWNER_QUOTA_MB", 700) * MB,
+      maxNodes: 5000,
+      maxRefs: 40_000,
+    };
   }
   const quota = number("GUEST_QUOTA_MB", 20) * MB;
-  return { key: `guest/${session.id}`, kind: "guest", quota, maxNodes: 200, ttlDays: 2 };
+  return { key: `guest/${session.id}`, kind: "guest", quota, maxNodes: 200, maxRefs: 4000, ttlDays: 2 };
 }
 
 async function start(kind: Workspace["kind"]) {
@@ -49,18 +55,26 @@ export async function requireWorkspace() {
 }
 
 // A shared daily counter keeps public demo traffic inside the free storage tier.
-async function countGuest() {
+async function countGuest(ip: string) {
   const store = await objectStore();
-  const key = `system/guests/${new Date().toISOString().slice(0, 10)}.json`;
+  const visitor = (await signer()).digest("visitor", ip);
+  const key = `system/demo-days/${new Date().toISOString().slice(0, 10)}.json`;
   for (let attempt = 0; attempt < 8; attempt++) {
     const current = await store.get(key);
-    const count = current ? Number(new TextDecoder().decode(current.body)) : 0;
-    if (count >= number("GUESTS_PER_DAY", 40)) {
+    const day: { total: number; visitors: Record<string, number> } = current
+      ? JSON.parse(new TextDecoder().decode(current.body))
+      : { total: 0, visitors: {} };
+    const mine = day.visitors[visitor] ?? 0;
+    if (mine >= number("GUESTS_PER_VISITOR", 6)) {
+      throw new AppError(429, "visitor_limit", "You have opened the most demo workspaces allowed today.");
+    }
+    if (day.total >= number("GUESTS_PER_DAY", 40)) {
       throw new AppError(429, "demo_full", "Today's demo workspaces are all taken. Please come back tomorrow.");
     }
+    const next = { total: day.total + 1, visitors: { ...day.visitors, [visitor]: mine + 1 } };
     try {
       const guard = current ? { ifMatch: current.etag } : { ifAbsent: true };
-      await store.put(key, new TextEncoder().encode(String(count + 1)), { ...guard, ttlDays: 3 });
+      await store.put(key, new TextEncoder().encode(JSON.stringify(next)), { ...guard, ttlDays: 3 });
       return;
     } catch (error) {
       if (!(error instanceof PreconditionFailed)) throw error;
@@ -70,8 +84,8 @@ async function countGuest() {
   throw new AppError(503, "contention", "The demo is busy. Please try again.");
 }
 
-export async function startGuest() {
-  await countGuest();
+export async function startGuest(ip: string) {
+  await countGuest(ip);
   return start("guest");
 }
 

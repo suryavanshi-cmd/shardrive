@@ -21,7 +21,7 @@ export const POST = route(async (request) => {
   rateLimit(`${input.action}:${clientIp(request)}`, input.action === "guest" ? 5 : 8, 10 * 60_000);
   const core = await engine();
   if (input.action === "guest") {
-    const ws = await startGuest();
+    const ws = await startGuest(clientIp(request));
     await core.commit(ws, null, sampleFiles(), []);
   } else {
     const ws = await startOwner(input.key);

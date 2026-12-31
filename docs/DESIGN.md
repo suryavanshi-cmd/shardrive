@@ -20,7 +20,7 @@ Files up to 2 KB live inside the index, so small notes need no chunk.
 
 ## Upload protocol
 
-1. **Plan.** The client sends hashes. The server checks the quota and returns an HMAC ticket for each missing chunk.
+1. **Plan.** The client sends hashes. The server reserves the missing chunks in the index, checks the quota and returns an HMAC ticket for each one. Tickets last 15 minutes and are renewed while the upload makes progress.
 2. **Send.** The client sends chunks in parallel. The server verifies the hash, stores the chunk and returns an HMAC receipt.
 3. **Commit.** The client sends the file list and receipts. One conditional write makes every file visible.
 
@@ -38,11 +38,13 @@ Changes that reach one instance together share a write. Each runs on its own cop
 
 Liveness is computed from the tree at each commit. There are no stored reference counts to drift.
 
-1. Unreferenced chunks are marked dead and wait 24 hours. A new upload of the same content revives them.
+1. Unreferenced chunks are marked dead and wait 20 minutes, which is longer than a ticket lives. A new upload of the same content revives them.
 2. A sweep moves expired chunks to `sweeping` with a conditional write. Commits that need them are refused.
 3. The objects are deleted and a tombstone is stored. Receipts older than the tombstone are refused.
 
 Without step 3, a client could upload a chunk, wait for the sweep, then commit a file that points to nothing.
+
+Reservations work like a write-ahead intent log. Every stored chunk was reserved first, so an abandoned upload is found from the index after 26 hours, without listing the bucket. Reserved and dead chunks count against the quota.
 
 ## Agents
 
@@ -61,7 +63,14 @@ Agents have no tools and cannot change files, which limits what a malicious docu
 - Sessions, tickets, receipts and share links are HMAC-signed with separate purposes.
 - Uploaded HTML and SVG never run: text is served as `text/plain` and unknown types download.
 - Writes need a same-origin request and a `SameSite` cookie.
-- Demo workspaces have a quota, a daily limit and automatic expiry.
+- Demo workspaces have a storage quota, limits per visitor and per day, and automatic expiry.
+
+## Lessons from production
+
+The first deployment found two faults that local tests could not:
+
+- Vercel Blob returned weak ETags on compressed downloads, and its conditional writes refuse those. The driver now asks for uncompressed responses.
+- Two instances started together. The loser of the race to create the signing key read it before it was visible. It now waits and retries.
 
 ## Limits
 

@@ -4,7 +4,11 @@ import { liveChunks } from "./metadata";
 import { MAX_VERSIONS, type Meta, type Node, type Version } from "./types";
 
 export function cleanName(raw: string) {
-  const name = raw.normalize("NFC").replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, "").trim();
+  const name = raw
+    .toWellFormed()
+    .normalize("NFC")
+    .replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, "")
+    .trim();
   if (!name || name === "." || name === ".." || /[\\/]/.test(name)) throw badRequest("That name is not allowed");
   if (name.length > 200) throw badRequest("Names can have at most 200 characters");
   return name;
@@ -19,7 +23,7 @@ export function getNode(meta: Meta, id: string, type?: Node["type"]) {
 }
 
 export function isTrashed(meta: Meta, node: Node): boolean {
-  for (let current: Node | undefined = node; current; ) {
+  for (let current: Node | undefined = node; current;) {
     if (current.trashed) return true;
     current = current.parent ? meta.nodes[current.parent] : undefined;
   }
@@ -30,9 +34,7 @@ export const childrenOf = (meta: Meta, parent: string | null) =>
   Object.values(meta.nodes).filter((node) => node.parent === parent);
 
 const sibling = (meta: Meta, parent: string | null, name: string, except?: string) =>
-  childrenOf(meta, parent).find(
-    (node) => !node.trashed && node.id !== except && node.name.toLowerCase() === name.toLowerCase(),
-  );
+  childrenOf(meta, parent).find((node) => !node.trashed && node.id !== except && node.name === name);
 
 export function freeName(meta: Meta, parent: string | null, name: string, except?: string) {
   if (!sibling(meta, parent, name, except)) return name;
@@ -71,6 +73,13 @@ export function ensurePath(meta: Meta, parent: string | null, folders: string[])
   return current;
 }
 
+const sameContent = (a: Version | undefined, b: Version) =>
+  a !== undefined &&
+  a.size === b.size &&
+  a.inline === b.inline &&
+  a.chunks.length === b.chunks.length &&
+  a.chunks.every((chunk, i) => chunk.h === b.chunks[i]!.h);
+
 export function writeFile(
   meta: Meta,
   parent: string | null,
@@ -84,6 +93,7 @@ export function writeFile(
   if (target) {
     node = getNode(meta, target, "file");
     if (isTrashed(meta, node)) throw notFound("File");
+    if (sameContent(node.versions.at(-1), version)) return node;
     if (base && latest(node).id !== base) {
       throw conflict("stale_version", "This file changed since you opened it", { latest: latest(node).id });
     }
@@ -98,13 +108,7 @@ export function writeFile(
       meta.nodes[id] = node;
     }
   }
-  const previous = node.versions.at(-1);
-  const same =
-    previous &&
-    previous.size === version.size &&
-    previous.inline === version.inline &&
-    previous.chunks.map((c) => c.h).join() === version.chunks.map((c) => c.h).join();
-  if (!same) node.versions = [...node.versions, version].slice(-MAX_VERSIONS);
+  if (!sameContent(node.versions.at(-1), version)) node.versions = [...node.versions, version].slice(-MAX_VERSIONS);
   node.updated = now;
   return node;
 }
@@ -155,12 +159,19 @@ export function usage(meta: Meta) {
   const live = liveChunks(meta);
   let stored = 0;
   for (const size of live.values()) stored += size;
+  let held = stored;
+  for (const { s } of [...Object.values(meta.pending), ...Object.values(meta.dead)]) held += s;
   let logical = 0;
+  let refs = 0;
   for (const node of Object.values(meta.nodes)) {
     for (const version of node.versions) {
       logical += version.size;
-      if (version.inline) stored += version.size;
+      refs += version.chunks.length;
+      if (version.inline) {
+        stored += version.size;
+        held += version.size;
+      }
     }
   }
-  return { logical, stored, chunks: live.size };
+  return { logical, stored, held, refs, chunks: live.size };
 }

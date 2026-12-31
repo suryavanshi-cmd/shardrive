@@ -17,6 +17,10 @@ export class Signer {
     return createHmac("sha256", this.secret).update(`${purpose}\0${payload}`).digest("base64url");
   }
 
+  digest(purpose: string, value: string) {
+    return this.mac(purpose, value).slice(0, 22);
+  }
+
   sign(purpose: string, value: unknown) {
     const payload = Buffer.from(JSON.stringify(value)).toString("base64url");
     return `${payload}.${this.mac(purpose, payload)}`;

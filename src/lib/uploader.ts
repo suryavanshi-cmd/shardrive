@@ -53,11 +53,18 @@ async function toBase64(file: Blob) {
   return btoa(String.fromCharCode(...data));
 }
 
-async function describe(source: Source, onChunk: (i: number) => void, signal: AbortSignal): Promise<UploadFile> {
+async function describe(
+  source: Source,
+  onChunk: (i: number) => void,
+  signal: AbortSignal,
+  allowInline = true,
+): Promise<UploadFile> {
   const { file, path } = source;
-  const mime = file.type || (/\.(md|txt|csv|log|ya?ml|ts|tsx|py|java|go|sql)$/i.test(file.name) ? "text/plain" : "application/octet-stream");
+  const mime =
+    file.type ||
+    (/\.(md|txt|csv|log|ya?ml|ts|tsx|py|java|go|sql)$/i.test(file.name) ? "text/plain" : "application/octet-stream");
   const base = { path, size: file.size, mime, chunks: [] as UploadFile["chunks"] };
-  if (file.size <= INLINE_LIMIT) return { ...base, inline: await toBase64(file) };
+  if (file.size === 0 || (allowInline && file.size <= INLINE_LIMIT)) return { ...base, inline: await toBase64(file) };
   for (let i = 0; i * CHUNK_SIZE < file.size; i++) {
     signal.throwIfAborted();
     const part = await file.slice(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE).arrayBuffer();
@@ -111,7 +118,8 @@ export async function uploadAll(
   );
   const paint = () => update([...items.values()].map((item) => ({ ...item, chunks: [...item.chunks] })));
   paint();
-  for (const batch of toBatches(sources)) {
+  const queue = toBatches(sources);
+  for (let batch = queue.shift(); batch; batch = queue.shift()) {
     try {
       const files: UploadFile[] = [];
       for (const source of batch) {
@@ -121,17 +129,29 @@ export async function uploadAll(
         item.status = "sending";
         paint();
       }
-      await sendBatch(batch, files, parent, items, paint, signal);
+      try {
+        await sendBatch(batch, files, parent, items, paint, signal);
+      } catch (error) {
+        if (!(error instanceof ApiError) || error.code !== "inline_full") throw error;
+        const asChunks = await Promise.all(batch.map((source) => describe(source, () => {}, signal, false)));
+        await sendBatch(batch, asChunks, parent, items, paint, signal);
+      }
       for (const source of batch) items.get(source)!.status = "done";
       onBatch();
     } catch (error) {
+      // One refused file must not take its neighbours down, so the batch is retried file by file.
+      if (batch.length > 1 && error instanceof ApiError && [400, 409, 413].includes(error.status)) {
+        queue.unshift(...batch.map((source) => [source]));
+        continue;
+      }
       for (const source of batch) {
         const item = items.get(source)!;
         item.status = "failed";
         item.error = signal.aborted ? "Stopped" : error instanceof Error ? error.message : "Upload failed";
       }
       if (signal.aborted) {
-        for (const item of items.values()) if (item.status === "queued") Object.assign(item, { status: "failed", error: "Stopped" });
+        for (const item of items.values())
+          if (item.status === "queued") Object.assign(item, { status: "failed", error: "Stopped" });
         paint();
         return;
       }
@@ -165,16 +185,36 @@ async function sendBatch(
     const receipt = saved.get(hash);
     if (receipt) receipts.set(hash, receipt);
   }
+  signal.addEventListener(
+    "abort",
+    () => places.size && void api.release([...places.keys()].slice(0, 5000)).catch(() => {}),
+    { once: true },
+  );
+  let progress = -1;
   for (let attempt = 0; ; attempt++) {
     const { tickets } = await api.plan(files, signal);
     for (const hash of places.keys()) if (!tickets[hash] || receipts.has(hash)) mark(hash, "reused");
-    await pool(Object.keys(tickets).filter((hash) => !receipts.has(hash)), async (hash) => {
-      const { source, index } = places.get(hash)![0]!;
-      const { receipt } = await api.chunk(tickets[hash]!, source.file.slice(index * CHUNK_SIZE, (index + 1) * CHUNK_SIZE), signal);
-      receipts.set(hash, receipt);
-      saved.set(hash, receipt);
-      mark(hash, "sent");
-    });
+    try {
+      await pool(
+        Object.keys(tickets).filter((hash) => !receipts.has(hash)),
+        async (hash) => {
+          const { source, index } = places.get(hash)![0]!;
+          const { receipt } = await api.chunk(
+            tickets[hash]!,
+            source.file.slice(index * CHUNK_SIZE, (index + 1) * CHUNK_SIZE),
+            signal,
+          );
+          receipts.set(hash, receipt);
+          saved.set(hash, receipt);
+          mark(hash, "sent");
+        },
+      );
+    } catch (error) {
+      // Tickets are short-lived: ask for new ones as long as the upload keeps moving.
+      if (!(error instanceof ApiError) || error.code !== "ticket" || receipts.size <= progress) throw error;
+      progress = receipts.size;
+      continue;
+    }
     try {
       await api.commit(parent, files, [...receipts.values()], signal);
       for (const hash of places.keys()) saved.drop(hash);
@@ -192,14 +232,23 @@ async function sendBatch(
 
 export async function saveText(id: string, name: string, base: string, text: string, mime: string) {
   const file = new File([text], name, { type: mime });
-  const described = await describe({ file, path: [name] }, () => {}, new AbortController().signal);
-  const upload = { ...described, target: id, base };
-  const { tickets } = await api.plan([upload]);
-  const receipts: string[] = [];
-  await pool(upload.chunks.map((chunk, i) => ({ h: chunk.h, i })).filter((c) => tickets[c.h]), async ({ h, i }) => {
-    receipts.push((await api.chunk(tickets[h]!, file.slice(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE))).receipt);
+  const send = async (allowInline: boolean) => {
+    const described = await describe({ file, path: [name] }, () => {}, new AbortController().signal, allowInline);
+    const upload = { ...described, target: id, base };
+    const { tickets } = await api.plan([upload]);
+    const receipts: string[] = [];
+    await pool(
+      upload.chunks.map((chunk, i) => ({ h: chunk.h, i })).filter((c) => tickets[c.h]),
+      async ({ h, i }) => {
+        receipts.push((await api.chunk(tickets[h]!, file.slice(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE))).receipt);
+      },
+    );
+    return (await api.commit(null, [upload], receipts)).files[0]!;
+  };
+  return send(true).catch((error) => {
+    if (error instanceof ApiError && error.code === "inline_full") return send(false);
+    throw error;
   });
-  return (await api.commit(null, [upload], receipts)).files[0]!;
 }
 
 async function readEntry(entry: FileSystemEntry, prefix: string[]): Promise<Source[]> {
@@ -218,7 +267,9 @@ async function readEntry(entry: FileSystemEntry, prefix: string[]): Promise<Sour
 }
 
 export async function fromDrop(data: DataTransfer): Promise<Source[]> {
-  const entries = [...data.items].map((item) => item.webkitGetAsEntry?.()).filter((e): e is FileSystemEntry => Boolean(e));
+  const entries = [...data.items]
+    .map((item) => item.webkitGetAsEntry?.())
+    .filter((e): e is FileSystemEntry => Boolean(e));
   if (!entries.length) return [...data.files].map((file) => ({ file, path: [file.name] }));
   return (await Promise.all(entries.map((entry) => readEntry(entry, [])))).flat();
 }

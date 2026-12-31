@@ -15,6 +15,10 @@ export function rateLimit(key: string, max: number, windowMs = 60_000) {
 }
 
 export function clientIp(request: Request) {
-  const forwarded = request.headers.get("x-forwarded-for")?.split(",").map((ip) => ip.trim()) ?? [];
+  const forwarded =
+    request.headers
+      .get("x-forwarded-for")
+      ?.split(",")
+      .map((ip) => ip.trim()) ?? [];
   return (process.env.K_SERVICE ? forwarded.at(-1) : forwarded[0]) ?? "local";
 }

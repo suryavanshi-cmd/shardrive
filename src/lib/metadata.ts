@@ -8,7 +8,15 @@ const zip = promisify(gzip);
 const unzip = promisify(gunzip);
 const MAX_ATTEMPTS = 14;
 
-export const emptyMeta = (): Meta => ({ rev: 0, nodes: {}, shares: {}, dead: {}, sweeping: {}, swept: {} });
+export const emptyMeta = (): Meta => ({
+  rev: 0,
+  nodes: {},
+  shares: {},
+  pending: {},
+  dead: {},
+  sweeping: {},
+  swept: {},
+});
 
 type Mutation = {
   apply: (meta: Meta) => unknown;
@@ -28,8 +36,11 @@ export function liveChunks(meta: Meta) {
 function reconcile(before: Map<string, number>, meta: Meta) {
   const after = liveChunks(meta);
   const now = Date.now();
-  for (const hash of before.keys()) if (!after.has(hash)) meta.dead[hash] ??= now;
-  for (const hash of Object.keys(meta.dead)) if (after.has(hash)) delete meta.dead[hash];
+  for (const [hash, s] of before) if (!after.has(hash)) meta.dead[hash] ??= { s, at: now };
+  for (const hash of after.keys()) {
+    delete meta.dead[hash];
+    delete meta.pending[hash];
+  }
 }
 
 export class MetadataLog {
@@ -42,7 +53,10 @@ export class MetadataLog {
   async load(ws: Workspace): Promise<{ meta: Meta; etag: string | null }> {
     const object = await this.store.get(this.key(ws));
     if (!object) return { meta: emptyMeta(), etag: null };
-    return { meta: JSON.parse((await unzip(object.body)).toString()) as Meta, etag: object.etag };
+    return {
+      meta: { ...emptyMeta(), ...(JSON.parse((await unzip(object.body)).toString()) as Meta) },
+      etag: object.etag,
+    };
   }
 
   async read(ws: Workspace) {
@@ -111,7 +125,9 @@ export class MetadataLog {
         await new Promise((r) => setTimeout(r, Math.random() * Math.min(1000, 15 * 2 ** attempt)));
       }
     }
-    console.error(JSON.stringify({ level: "error", message: "Index write kept losing", store: this.store.name, etag: seen }));
+    console.error(
+      JSON.stringify({ level: "error", message: "Index write kept losing", store: this.store.name, etag: seen }),
+    );
     throw new AppError(503, "contention", "This workspace is very busy. Please try again.");
   }
 }

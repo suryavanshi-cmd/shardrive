@@ -5,8 +5,16 @@ const chunk = z.object({ h: z.string().regex(/^[0-9a-f]{64}$/), s: z.number().in
 
 export const uploadFile = z.object({
   path: z.array(z.string().max(255)).min(1).max(21),
-  size: z.number().int().min(0).max(2 ** 40),
-  mime: z.string().max(120).regex(/^[\w.+-]+\/[\w.+-]+$/).catch("application/octet-stream"),
+  size: z
+    .number()
+    .int()
+    .min(0)
+    .max(2 ** 40),
+  mime: z
+    .string()
+    .max(120)
+    .regex(/^[\w.+-]+\/[\w.+-]+$/)
+    .catch("application/octet-stream"),
   chunks: z.array(chunk).max(5000),
   inline: z.base64().max(4096).optional(),
   target: z.uuid().optional(),
@@ -31,4 +39,7 @@ export const nodeBody = z.discriminatedUnion("op", [
   z.object({ op: z.literal("revert"), id: z.uuid(), version: z.uuid() }),
 ]);
 
-export const agentBody = z.object({ goal: z.string().trim().min(3).max(1000), ids: z.array(z.uuid()).max(50).default([]) });
+export const agentBody = z.object({
+  goal: z.string().trim().min(3).max(1000),
+  ids: z.array(z.uuid()).max(50).default([]),
+});

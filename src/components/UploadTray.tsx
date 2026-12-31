@@ -16,7 +16,17 @@ function cells(chunks: ChunkState[]) {
   });
 }
 
-export function UploadTray({ items, active, onStop, onClose }: { items: UploadItem[]; active: boolean; onStop: () => void; onClose: () => void }) {
+export function UploadTray({
+  items,
+  active,
+  onStop,
+  onClose,
+}: {
+  items: UploadItem[];
+  active: boolean;
+  onStop: () => void;
+  onClose: () => void;
+}) {
   if (!items.length) return null;
   const done = items.filter((i) => i.status === "done").length;
   const failed = items.filter((i) => i.status === "failed").length;
@@ -26,15 +36,49 @@ export function UploadTray({ items, active, onStop, onClose }: { items: UploadIt
   return (
     <section className="tray" aria-label="Uploads">
       <header>
-        <b role="status">{active ? `Uploading ${done} of ${items.length}` : failed ? `${failed} failed, ${done} uploaded` : `${done} uploaded`}</b>
-        {reused > 0 && <span className="muted">{reused} chunk{reused === 1 ? "" : "s"} already stored</span>}
-        {active ? <button onClick={onStop}>Stop</button> : <button className="icon" onClick={onClose} aria-label="Close"><X size={16} /></button>}
+        <b role="status">
+          {active
+            ? `Uploading ${done} of ${items.length}`
+            : failed
+              ? `${failed} failed, ${done} uploaded`
+              : `${done} uploaded`}
+        </b>
+        {reused > 0 && (
+          <span className="muted">
+            {reused} chunk{reused === 1 ? "" : "s"} already stored
+          </span>
+        )}
+        {active ? (
+          <button onClick={onStop}>Stop</button>
+        ) : (
+          <button className="icon" onClick={onClose} aria-label="Close">
+            <X size={16} />
+          </button>
+        )}
       </header>
       <ul>
         {shown.map((item) => (
           <li key={item.id}>
-            <div><span title={item.name}>{item.name}</span><small className={item.error ? "error" : "muted"}>{item.error ?? (item.status === "done" ? "Done" : item.status === "hashing" ? "Checking" : item.status === "sending" ? "Sending" : bytes(item.size))}</small></div>
-            {item.chunks.length > 0 && <div className="strip" aria-hidden="true">{cells(item.chunks).map((state, i) => <i key={i} data-state={state} />)}</div>}
+            <div>
+              <span title={item.name}>{item.name}</span>
+              <small className={item.error ? "error" : "muted"}>
+                {item.error ??
+                  (item.status === "done"
+                    ? "Done"
+                    : item.status === "hashing"
+                      ? "Checking"
+                      : item.status === "sending"
+                        ? "Sending"
+                        : bytes(item.size))}
+              </small>
+            </div>
+            {item.chunks.length > 0 && (
+              <div className="strip" aria-hidden="true">
+                {cells(item.chunks).map((state, i) => (
+                  <i key={i} data-state={state} />
+                ))}
+              </div>
+            )}
           </li>
         ))}
       </ul>

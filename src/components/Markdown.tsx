@@ -3,12 +3,19 @@ import { Fragment, type ReactNode } from "react";
 // A tiny renderer that builds React nodes only, so document text can never inject HTML.
 function inline(text: string, onCite?: (n: number) => void): ReactNode[] {
   return text.split(/(\*\*[^*]+\*\*|`[^`]+`|\[\d+\])/g).map((part, i) => {
-    if (part.startsWith("**") && part.endsWith("**") && part.length > 4) return <strong key={i}>{part.slice(2, -2)}</strong>;
+    if (part.startsWith("**") && part.endsWith("**") && part.length > 4)
+      return <strong key={i}>{part.slice(2, -2)}</strong>;
     if (part.startsWith("`") && part.endsWith("`") && part.length > 2) return <code key={i}>{part.slice(1, -1)}</code>;
     const cite = onCite && part.match(/^\[(\d+)\]$/);
     if (cite) {
       return (
-        <button key={i} type="button" className="cite" onClick={() => onCite(Number(cite[1]))} aria-label={`Source ${cite[1]}`}>
+        <button
+          key={i}
+          type="button"
+          className="cite"
+          onClick={() => onCite(Number(cite[1]))}
+          aria-label={`Source ${cite[1]}`}
+        >
           {cite[1]}
         </button>
       );
@@ -21,7 +28,14 @@ export function Markdown({ text, onCite }: { text: string; onCite?: (n: number) 
   const blocks: ReactNode[] = [];
   let list: string[] = [];
   const flush = () => {
-    if (list.length) blocks.push(<ul key={blocks.length}>{list.map((item, i) => <li key={i}>{inline(item, onCite)}</li>)}</ul>);
+    if (list.length)
+      blocks.push(
+        <ul key={blocks.length}>
+          {list.map((item, i) => (
+            <li key={i}>{inline(item, onCite)}</li>
+          ))}
+        </ul>,
+      );
     list = [];
   };
   for (const line of text.split("\n")) {

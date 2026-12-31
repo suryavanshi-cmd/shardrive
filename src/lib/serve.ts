@@ -28,12 +28,20 @@ export function toStream(source: AsyncGenerator<Uint8Array>) {
 }
 
 export const disposition = (kind: "inline" | "attachment", name: string) =>
-  `${kind}; filename="${name.replace(/[^\x20-\x7e]|["\\%]/g, "_")}"; filename*=UTF-8''${encodeURIComponent(name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16)}`)}`;
+  `${kind}; filename="${name.replace(/[^\x20-\x7e]|["\\%]/g, "_")}"; filename*=UTF-8''${encodeURIComponent(name.toWellFormed()).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16)}`)}`;
 
 // Uploaded content never runs as a page: unknown types download, text is served as plain text.
-export function serveFile(engine: Engine, ws: Workspace, node: Node, version: Version, request: Request, download: boolean) {
+export function serveFile(
+  engine: Engine,
+  ws: Workspace,
+  node: Node,
+  version: Version,
+  request: Request,
+  download: boolean,
+) {
   const etag = `"${version.id}"`;
-  if (request.headers.get("if-none-match") === etag) return new Response(null, { status: 304, headers: { ETag: etag } });
+  if (request.headers.get("if-none-match") === etag)
+    return new Response(null, { status: 304, headers: { ETag: etag } });
   const safe = INLINE.test(version.mime);
   const type = safe ? version.mime : TEXT.test(version.mime) ? "text/plain; charset=utf-8" : "application/octet-stream";
   const inline = !download && type !== "application/octet-stream";
@@ -47,7 +55,10 @@ export function serveFile(engine: Engine, ws: Workspace, node: Node, version: Ve
     "Accept-Ranges": "bytes",
     "Cache-Control": "private, no-cache",
     "X-Content-Type-Options": "nosniff",
-    "Content-Security-Policy": version.mime === "application/pdf" ? "frame-ancestors 'self'" : "sandbox; default-src 'none'; frame-ancestors 'self'",
+    "Content-Security-Policy":
+      version.mime === "application/pdf"
+        ? "frame-ancestors 'self'"
+        : "sandbox; default-src 'none'; frame-ancestors 'self'",
     ETag: etag,
   });
   if (range) headers.set("Content-Range", `bytes ${start}-${end}/${version.size}`);

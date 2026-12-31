@@ -30,19 +30,21 @@ export class FileStore implements ObjectStore {
 
   async put(key: string, body: Uint8Array, options: PutOptions = {}) {
     const previous = this.locks.get(key) ?? Promise.resolve();
-    const run = previous.catch(() => {}).then(async () => {
-      if (options.ifAbsent || options.ifMatch) {
-        const current = await this.get(key);
-        if (options.ifAbsent && current) throw new PreconditionFailed(key);
-        if (options.ifMatch && current?.etag !== options.ifMatch) throw new PreconditionFailed(key);
-      }
-      const target = this.file(key);
-      await mkdir(path.dirname(target), { recursive: true });
-      const temp = `${target}.${randomUUID()}.tmp`;
-      await writeFile(temp, body);
-      await rename(temp, target);
-      return etagOf(body);
-    });
+    const run = previous
+      .catch(() => {})
+      .then(async () => {
+        if (options.ifAbsent || options.ifMatch) {
+          const current = await this.get(key);
+          if (options.ifAbsent && current) throw new PreconditionFailed(key);
+          if (options.ifMatch && current?.etag !== options.ifMatch) throw new PreconditionFailed(key);
+        }
+        const target = this.file(key);
+        await mkdir(path.dirname(target), { recursive: true });
+        const temp = `${target}.${randomUUID()}.tmp`;
+        await writeFile(temp, body);
+        await rename(temp, target);
+        return etagOf(body);
+      });
     this.locks.set(key, run);
     try {
       return await run;

@@ -7,14 +7,17 @@ import {
 } from "@aws-sdk/client-s3";
 import { type ObjectInfo, type ObjectStore, PreconditionFailed, type PutOptions } from "./types";
 
-const status = (error: unknown) =>
-  (error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode;
+const status = (error: unknown) => (error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode;
 
 export class S3Store implements ObjectStore {
   readonly name = "s3";
   private client: S3Client;
 
-  constructor(private bucket: string, region: string, endpoint?: string) {
+  constructor(
+    private bucket: string,
+    region: string,
+    endpoint?: string,
+  ) {
     this.client = new S3Client({ region, endpoint, forcePathStyle: Boolean(endpoint) });
   }
 

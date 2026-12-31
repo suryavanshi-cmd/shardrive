@@ -12,10 +12,9 @@ export const POST = route(async (request) => {
   rateLimit(`nodes:${ws.key}`, ws.kind === "owner" ? 600 : 60);
   const input = await readJson(request, nodeBody);
   const core = await engine();
-  const id = await core.log.commit(ws, (meta) => {
+  const id = await core.change(ws, (meta) => {
     switch (input.op) {
       case "folder":
-        if (Object.keys(meta.nodes).length >= ws.maxNodes) throw badRequest("This workspace has reached its file limit");
         return tree.createFolder(meta, input.parent, input.name).id;
       case "rename":
         return void tree.renameNode(meta, input.id, input.name);
@@ -29,7 +28,8 @@ export const POST = route(async (request) => {
         return input.ids.forEach((node) => tree.restoreNode(meta, node));
       case "purge":
         return input.ids.forEach((node) => {
-          if (meta.nodes[node] && !tree.isTrashed(meta, meta.nodes[node])) throw badRequest("Move it to the trash first");
+          if (meta.nodes[node] && !tree.isTrashed(meta, meta.nodes[node]))
+            throw badRequest("Move it to the trash first");
           tree.purgeNode(meta, node);
         });
       case "revert":

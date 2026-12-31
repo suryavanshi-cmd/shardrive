@@ -18,7 +18,8 @@ export const newest = (node: PublicNode): PublicVersion => node.versions[node.ve
 export const kindOf = (name: string): Kind => byExt.find(([, pattern]) => pattern.test(name))?.[0] ?? "Other";
 
 export const isEditable = (node: PublicNode) =>
-  newest(node).size < 1_000_000 && (["Text", "Code"].includes(kindOf(node.name)) || /\.(csv|tsv|json|xml|ya?ml)$/i.test(node.name));
+  newest(node).size < 1_000_000 &&
+  (["Text", "Code"].includes(kindOf(node.name)) || /\.(csv|tsv|json|xml|ya?ml)$/i.test(node.name));
 
 export function bytes(size: number) {
   if (size < 1024) return `${size} B`;
@@ -37,7 +38,7 @@ export function when(at: number) {
   if (minutes < 1) return "just now";
   if (minutes < 60) return `${minutes} min ago`;
   if (minutes < 1440) return `${Math.round(minutes / 60)} h ago`;
-  return new Date(at).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+  return new Date(at).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
 }
 
 export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;

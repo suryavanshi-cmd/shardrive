@@ -13,12 +13,17 @@ export interface Passage {
 }
 
 export const tokenize = (text: string) =>
-  (text.normalize("NFKC").toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? []).map((t) =>
-    t.length > 4 ? t.replace(/(ing|ed|es|s)$/, "") : t,
-  );
+  (
+    text
+      .normalize("NFKC")
+      .toLowerCase()
+      .match(/[\p{L}\p{M}\p{N}]+/gu) ?? []
+  ).map((t) => (t.length > 4 ? t.replace(/(ing|ed|es|s)$/, "") : t));
 
 const STOP = new Set(
-  "the a an and or of to in is are was be it its this that for on with as at by from what which who how why when do does did can i you we my our your me about all any tell give please".split(" "),
+  "the a an and or of to in is are was be it its this that for on with as at by from what which who how why when do does did can i you we my our your me about all any tell give please".split(
+    " ",
+  ),
 );
 
 export const queryTerms = (text: string) => [...new Set(tokenize(text).filter((t) => !STOP.has(t)))];
@@ -97,7 +102,8 @@ export async function loadDocs(engine: Engine, ws: Workspace, ids: string[] = []
   const wanted = new Set(ids);
   const inside = (node: Node) => {
     if (!wanted.size) return true;
-    for (let n: Node | undefined = node; n; n = n.parent ? meta.nodes[n.parent] : undefined) if (wanted.has(n.id)) return true;
+    for (let n: Node | undefined = node; n; n = n.parent ? meta.nodes[n.parent] : undefined)
+      if (wanted.has(n.id)) return true;
     return false;
   };
   const readable = Object.values(meta.nodes)
@@ -111,7 +117,10 @@ export async function loadDocs(engine: Engine, ws: Workspace, ids: string[] = []
 
 export async function searchContent(engine: Engine, ws: Workspace, query: string) {
   const { docs } = await loadDocs(engine, ws);
-  const hits = bm25(docs.flatMap((d) => split(d.id, d.name, d.text)), query);
+  const hits = bm25(
+    docs.flatMap((d) => split(d.id, d.name, d.text)),
+    query,
+  );
   const seen = new Set<string>();
   const terms = queryTerms(query);
   return hits
@@ -119,8 +128,17 @@ export async function searchContent(engine: Engine, ws: Workspace, query: string
     .slice(0, 30)
     .map(({ passage }) => {
       const lower = passage.text.toLowerCase();
-      const at = Math.max(0, Math.min(...terms.map((t) => lower.indexOf(t)).filter((i) => i >= 0), passage.text.length) - 50);
+      const at = Math.max(
+        0,
+        Math.min(...terms.map((t) => lower.indexOf(t)).filter((i) => i >= 0), passage.text.length) - 50,
+      );
       const from = at >= passage.text.length - 51 ? 0 : at;
-      return { id: passage.doc, snippet: passage.text.slice(from, from + 180).replace(/\s+/g, " ").trim() };
+      return {
+        id: passage.doc,
+        snippet: passage.text
+          .slice(from, from + 180)
+          .replace(/\s+/g, " ")
+          .trim(),
+      };
     });
 }

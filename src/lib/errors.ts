@@ -12,5 +12,4 @@ export class AppError extends Error {
 
 export const notFound = (what: string) => new AppError(404, "not_found", `${what} was not found`);
 export const badRequest = (message: string) => new AppError(400, "bad_request", message);
-export const conflict = (code: string, message: string, details?: unknown) =>
-  new AppError(409, code, message, details);
+export const conflict = (code: string, message: string, details?: unknown) => new AppError(409, code, message, details);

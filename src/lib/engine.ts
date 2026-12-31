@@ -19,9 +19,12 @@ import {
 } from "./types";
 
 const HOUR = 3_600_000;
-const TICKET_TTL = HOUR;
+const TICKET_TTL = 15 * 60_000;
 const RECEIPT_TTL = 24 * HOUR;
-const GRACE = 24 * HOUR;
+// Longer than a ticket lives, so no upload can arrive after its chunk is swept.
+const GRACE = 20 * 60_000;
+const PENDING_TTL = 26 * HOUR;
+const LOGICAL_FACTOR = 20;
 const SWEEP_TIMEOUT = 10 * 60_000;
 const SKEW = 5_000;
 const INLINE_BUDGET = 1024 * 1024;
@@ -71,35 +74,81 @@ export class Engine {
     }
   }
 
-  private checkQuota(ws: Workspace, meta: Meta, extra: number, nodes: number) {
-    if (tree.usage(meta).stored + extra > ws.quota) {
-      throw new AppError(413, "quota", "Not enough storage left in this workspace");
+  // Reserved and recently deleted chunks still occupy storage, so they count here.
+  private checkLimits(ws: Workspace, meta: Meta) {
+    const { held, logical, refs } = tree.usage(meta);
+    if (held > ws.quota) {
+      throw new AppError(
+        413,
+        "quota",
+        "Not enough storage left. Space from deleted files returns after about 20 minutes.",
+      );
     }
-    if (Object.keys(meta.nodes).length + nodes > ws.maxNodes) {
+    if (Object.keys(meta.nodes).length > ws.maxNodes) {
       throw new AppError(413, "quota", "This workspace has reached its file limit");
+    }
+    if (refs > ws.maxRefs || logical > ws.quota * LOGICAL_FACTOR) {
+      throw new AppError(413, "quota", "This workspace holds too many file versions");
     }
   }
 
-  // Returns signed tickets for only the chunks this workspace does not hold yet.
+  change<T>(ws: Workspace, apply: (meta: Meta) => T) {
+    return this.log.commit(ws, (meta) => {
+      const before = tree.usage(meta).refs;
+      const nodes = Object.keys(meta.nodes).length;
+      const value = apply(meta);
+      if (tree.usage(meta).refs > before || Object.keys(meta.nodes).length > nodes) this.checkLimits(ws, meta);
+      return value;
+    });
+  }
+
+  private due(meta: Meta, grace = GRACE) {
+    const now = Date.now();
+    return [
+      ...Object.keys(meta.dead).filter((h) => meta.dead[h]!.at <= now - grace),
+      ...Object.keys(meta.pending).filter((h) => meta.pending[h]!.until <= now),
+      ...Object.keys(meta.sweeping).filter((h) => meta.sweeping[h]! < now - SWEEP_TIMEOUT),
+    ];
+  }
+
+  // Reserves missing chunks in the index before any upload, then returns signed tickets for them.
   async plan(ws: Workspace, files: UploadFile[]) {
     this.checkShape(files);
-    const meta = await this.log.read(ws);
-    const live = liveChunks(meta);
-    const missing = new Map<string, number>();
-    let extra = 0;
-    for (const file of files) {
-      if (file.inline !== undefined) extra += file.size;
-      for (const chunk of file.chunks) {
-        if (live.has(chunk.h) || meta.dead[chunk.h] || missing.has(chunk.h)) continue;
-        missing.set(chunk.h, chunk.s);
-        extra += chunk.s;
+    const now = Date.now();
+    const find = (meta: Meta) => {
+      const live = liveChunks(meta);
+      const missing = new Map<string, number>();
+      for (const file of files) {
+        for (const chunk of file.chunks) if (!live.has(chunk.h) && !meta.dead[chunk.h]) missing.set(chunk.h, chunk.s);
       }
+      return missing;
+    };
+    let meta = await this.log.read(ws);
+    let missing = find(meta);
+    const reserved = [...missing].every(
+      ([h, s]) => meta.pending[h]?.s === s && meta.pending[h].until > now + PENDING_TTL - 5 * 60_000,
+    );
+    if (!reserved) {
+      [meta, missing] = await this.log.commit(ws, (draft) => {
+        const wanted = find(draft);
+        for (const [h, s] of wanted) draft.pending[h] = { s, until: now + PENDING_TTL };
+        this.checkLimits(ws, draft);
+        return [draft, wanted] as const;
+      });
     }
-    this.checkQuota(ws, meta, extra, files.length);
-    const exp = Date.now() + TICKET_TTL;
-    return Object.fromEntries(
+    const exp = now + TICKET_TTL;
+    const tickets = Object.fromEntries(
       [...missing].map(([h, s]) => [h, this.signer.sign("ticket", { ws: ws.key, h, s, exp } satisfies Ticket)]),
     );
+    return { tickets, sweep: this.due(meta).length > 0 };
+  }
+
+  // A stopped upload gives its reserved space back early.
+  release(ws: Workspace, hashes: string[]) {
+    return this.log.commit(ws, (meta) => {
+      const until = Date.now() + GRACE;
+      for (const h of hashes) if (Object.hasOwn(meta.pending, h)) meta.pending[h]!.until = until;
+    });
   }
 
   async putChunk(ws: Workspace, token: string | null, body: Uint8Array) {
@@ -125,27 +174,20 @@ export class Engine {
     return this.log.commit(ws, (meta) => {
       const live = liveChunks(meta);
       const missing = new Set<string>();
-      const sizes = new Map<string, number>();
-      let extra = 0;
-      for (const file of files) {
-        if (file.inline !== undefined) extra += file.size;
-        for (const chunk of file.chunks) {
-          if (sizes.has(chunk.h)) continue;
-          const known = live.get(chunk.h);
-          const receipt = proven.get(chunk.h);
-          const swept = meta.swept[chunk.h];
-          const fresh = receipt && receipt.s === chunk.s && (!swept || receipt.at > swept + SKEW);
-          if (meta.sweeping[chunk.h] || !(known === chunk.s || meta.dead[chunk.h] || fresh)) missing.add(chunk.h);
-          sizes.set(chunk.h, chunk.s);
-          if (known === undefined) extra += chunk.s;
-        }
+      for (const chunk of files.flatMap((file) => file.chunks)) {
+        const receipt = proven.get(chunk.h);
+        const swept = meta.swept[chunk.h];
+        const fresh = receipt?.s === chunk.s && (!swept || receipt.at > swept + SKEW);
+        const known = live.get(chunk.h) === chunk.s || meta.dead[chunk.h]?.s === chunk.s;
+        if (meta.sweeping[chunk.h] || !(known || fresh)) missing.add(chunk.h);
       }
       if (missing.size) throw conflict("missing_chunks", "Some chunks must be sent again", { missing: [...missing] });
-      this.checkQuota(ws, meta, extra, files.length);
       const inline = Object.values(meta.nodes)
         .flatMap((node) => node.versions)
         .reduce((sum, version) => sum + (version.inline?.length ?? 0), 0);
-      if (inline > INLINE_BUDGET) throw new AppError(413, "quota", "Too many small file versions in this workspace");
+      if (inline > INLINE_BUDGET && files.some((file) => file.inline)) {
+        throw conflict("inline_full", "Small files must be sent as chunks");
+      }
       const written = files.map((file) => {
         const name = file.path.at(-1)!;
         const folder = file.target ? null : tree.ensurePath(meta, parent, file.path.slice(0, -1));
@@ -159,7 +201,12 @@ export class Engine {
         };
         return tree.writeFile(meta, folder, name, version, file.target, file.base);
       });
-      this.checkQuota(ws, meta, 0, 0);
+      // Chunks of this commit are live now, so they must not be counted twice.
+      for (const chunk of files.flatMap((file) => file.chunks)) {
+        delete meta.pending[chunk.h];
+        delete meta.dead[chunk.h];
+      }
+      this.checkLimits(ws, meta);
       return written.map((node) => ({ id: node.id, name: node.name, version: tree.latest(node).id }));
     });
   }
@@ -212,6 +259,11 @@ export class Engine {
     return { node, version };
   }
 
+  private shownUsage(meta: Meta) {
+    const { logical, stored, chunks } = tree.usage(meta);
+    return { logical, stored, chunks };
+  }
+
   async view(ws: Workspace): Promise<WorkspaceView> {
     const meta = await this.log.read(ws);
     const publicNode = (node: Node) => ({
@@ -225,7 +277,7 @@ export class Engine {
       shares: Object.values(meta.shares)
         .filter((share) => share.expires > Date.now())
         .map((share) => ({ ...share, token: this.shareToken(ws, share) })),
-      usage: { ...tree.usage(meta), quota: ws.quota },
+      usage: { ...this.shownUsage(meta), quota: ws.quota },
     };
   }
 
@@ -246,7 +298,7 @@ export class Engine {
   async openShare(token: string) {
     const claim = this.signer.verify<{ ws: string; id: string }>("share", token);
     if (!claim) throw notFound("Link");
-    const ws: Workspace = { key: claim.ws, kind: "guest", quota: 0, maxNodes: 0 };
+    const ws: Workspace = { key: claim.ws, kind: "guest", quota: 0, maxNodes: 0, maxRefs: 0 };
     const meta = await this.log.read(ws);
     const share = Object.hasOwn(meta.shares, claim.id) ? meta.shares[claim.id] : undefined;
     const node = share && meta.nodes[share.node];
@@ -254,29 +306,20 @@ export class Engine {
     return { ws, node, version: tree.latest(node), expires: share.expires };
   }
 
-  // Three-phase sweep: claim in metadata, delete objects, then leave a tombstone.
-  async sweep(ws: Workspace, { orphans = false, grace = GRACE } = {}) {
+  // Three-phase sweep: claim in the index, delete objects, then leave a tombstone.
+  async sweep(ws: Workspace, grace = GRACE) {
+    if (!this.due(await this.log.read(ws), grace).length) return { deleted: 0 };
     const now = Date.now();
-    const prefix = `${ws.key}/chunks/`;
-    const stale = orphans
-      ? (await this.store.list(prefix)).filter((o) => o.at < now - RECEIPT_TTL - grace).map((o) => o.key.split("/").at(-1)!)
-      : [];
-    if (!orphans) {
-      const { dead, sweeping } = await this.log.read(ws);
-      if (!Object.keys(dead).length && !Object.keys(sweeping).length) return { deleted: 0 };
-    }
     const claimed = await this.log.commit(ws, (meta) => {
       const live = liveChunks(meta);
-      const take = new Set<string>();
-      for (const [hash, at] of Object.entries(meta.dead)) if (at <= now - grace) take.add(hash);
-      for (const hash of stale) if (!live.has(hash) && !meta.dead[hash] && !meta.sweeping[hash]) take.add(hash);
-      for (const [hash, at] of Object.entries(meta.sweeping)) if (at < now - SWEEP_TIMEOUT) take.add(hash);
       for (const [hash, at] of Object.entries(meta.swept)) if (at < now - RECEIPT_TTL - SKEW) delete meta.swept[hash];
+      const take = this.due(meta, grace).filter((hash) => !live.has(hash));
       for (const hash of take) {
         delete meta.dead[hash];
+        delete meta.pending[hash];
         meta.sweeping[hash] = now;
       }
-      return [...take];
+      return take;
     });
     if (!claimed.length) return { deleted: 0 };
     await this.store.del(claimed.map((hash) => this.chunkKey(ws, hash)));

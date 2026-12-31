@@ -11,7 +11,8 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "format": "prettier --write --print-width 120 src tests"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1200.0",
@@ -33,6 +34,7 @@
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
+    "prettier": "^3.10.3",
     "typescript": "^5.9.3",
     "vitest": "^5.1.2"
   }

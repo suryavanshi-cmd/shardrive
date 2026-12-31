@@ -39,7 +39,8 @@ export interface Meta {
   rev: number;
   nodes: Record<string, Node>;
   shares: Record<string, Share>;
-  dead: Record<string, number>;
+  pending: Record<string, { s: number; until: number }>;
+  dead: Record<string, { s: number; at: number }>;
   sweeping: Record<string, number>;
   swept: Record<string, number>;
 }
@@ -49,6 +50,7 @@ export interface Workspace {
   kind: "owner" | "guest";
   quota: number;
   maxNodes: number;
+  maxRefs: number;
   ttlDays?: number;
 }
 

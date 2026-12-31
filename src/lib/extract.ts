@@ -43,7 +43,9 @@ export async function extractText(engine: Engine, ws: Workspace, node: Node) {
   try {
     text = (await parse(kind, await engine.readAll(ws, version))).slice(0, MAX_TEXT);
   } catch (error) {
-    console.warn(JSON.stringify({ level: "warn", message: `Could not read text from a ${kind} file`, cause: String(error) }));
+    console.warn(
+      JSON.stringify({ level: "warn", message: `Could not read text from a ${kind} file`, cause: String(error) }),
+    );
     return "";
   }
   cache.set(key, text);

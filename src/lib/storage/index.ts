@@ -2,8 +2,7 @@ import type { ObjectStore } from "./types";
 
 async function create(): Promise<ObjectStore> {
   const env = process.env;
-  const driver =
-    env.STORAGE_DRIVER ?? (env.BLOB_READ_WRITE_TOKEN || env.BLOB_STORE_ID ? "vercel-blob" : "filesystem");
+  const driver = env.STORAGE_DRIVER ?? (env.BLOB_READ_WRITE_TOKEN || env.BLOB_STORE_ID ? "vercel-blob" : "filesystem");
   const need = (name: string) => {
     const value = env[name];
     if (!value) throw new Error(`${name} is required when STORAGE_DRIVER=${driver}`);

@@ -4,8 +4,16 @@ import { type AgentEvent, quoteExists, runSwarm } from "@/lib/agents/swarm";
 import { bm25, split, tokenize } from "@/lib/search";
 
 const docs = [
-  { id: "a", name: "A.md", text: "Proposal A costs 18 dollars per month. Migration takes about two weeks for the team." },
-  { id: "b", name: "B.md", text: "Proposal B costs 95 dollars per month. Migration takes about eight weeks for the team." },
+  {
+    id: "a",
+    name: "A.md",
+    text: "Proposal A costs 18 dollars per month. Migration takes about two weeks for the team.",
+  },
+  {
+    id: "b",
+    name: "B.md",
+    text: "Proposal B costs 95 dollars per month. Migration takes about eight weeks for the team.",
+  },
 ];
 
 const run = async (goal: string, model: Model | null) => {
@@ -54,7 +62,11 @@ describe("agent swarm", () => {
   });
 
   it("falls back when the model fails", async () => {
-    const broken: Model = { name: "broken", json: () => Promise.reject(new Error("down")), text: () => Promise.reject(new Error("down")) };
+    const broken: Model = {
+      name: "broken",
+      json: () => Promise.reject(new Error("down")),
+      text: () => Promise.reject(new Error("down")),
+    };
     expect((await run("What does proposal B cost?", broken)).result.mode).toBe("extractive");
   });
 

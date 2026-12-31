@@ -32,10 +32,19 @@ export const GET = route(async (request) => {
   async function* files() {
     for (const { path, node } of entries) {
       const version = latest(node);
-      yield { name: path, size: version.size, lastModified: new Date(version.at), input: toStream(core.read(ws, version)) };
+      yield {
+        name: path,
+        size: version.size,
+        lastModified: new Date(version.at),
+        input: toStream(core.read(ws, version)),
+      };
     }
   }
   return new Response(downloadZip(files()).body, {
-    headers: { "Content-Type": "application/zip", "Content-Disposition": disposition("attachment", "shardrive.zip"), "Cache-Control": "no-store" },
+    headers: {
+      "Content-Type": "application/zip",
+      "Content-Disposition": disposition("attachment", "shardrive.zip"),
+      "Cache-Control": "no-store",
+    },
   });
 });
