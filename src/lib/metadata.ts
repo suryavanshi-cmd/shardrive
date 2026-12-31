@@ -77,8 +77,10 @@ export class MetadataLog {
 
   // Group commit: mutations that arrive together share one conditional write.
   private async flush(ws: Workspace, batch: Mutation[]) {
+    let seen: string | null = null;
     for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
       const { meta: base, etag } = await this.load(ws);
+      seen = etag;
       const before = liveChunks(base);
       let meta = base;
       const settled: (() => void)[] = [];
@@ -109,6 +111,7 @@ export class MetadataLog {
         await new Promise((r) => setTimeout(r, Math.random() * Math.min(1000, 15 * 2 ** attempt)));
       }
     }
+    console.error(JSON.stringify({ level: "error", message: "Index write kept losing", store: this.store.name, etag: seen }));
     throw new AppError(503, "contention", "This workspace is very busy. Please try again.");
   }
 }

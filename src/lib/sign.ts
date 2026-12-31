@@ -45,8 +45,14 @@ export async function loadSecret(store: ObjectStore) {
     return fresh;
   } catch (error) {
     if (!(error instanceof PreconditionFailed)) throw error;
-    return (await store.get(SECRET_KEY))!.body;
   }
+  // Another instance won the race; its write can take a moment to become readable.
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const winner = await store.get(SECRET_KEY);
+    if (winner) return winner.body;
+    await new Promise((r) => setTimeout(r, 100 * 2 ** attempt));
+  }
+  throw new Error("The signing key could not be read");
 }
 
 const cache = globalThis as unknown as { __signer?: Promise<Signer> };

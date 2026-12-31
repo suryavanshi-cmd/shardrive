@@ -5,9 +5,12 @@ export class VercelBlobStore implements ObjectStore {
   readonly name = "vercel-blob";
 
   async get(key: string) {
-    const result = await get(key, { access: "private", useCache: false });
+    // Compressed responses carry a weak etag, which conditional writes refuse.
+    const headers = { "accept-encoding": "identity" };
+    const result = await get(key, { access: "private", useCache: false, headers });
     if (!result?.stream) return null;
-    return { body: new Uint8Array(await new Response(result.stream).arrayBuffer()), etag: result.blob.etag };
+    const body = new Uint8Array(await new Response(result.stream).arrayBuffer());
+    return { body, etag: result.blob.etag.replace(/^W\//, "") };
   }
 
   async put(key: string, body: Uint8Array, options: PutOptions = {}) {
