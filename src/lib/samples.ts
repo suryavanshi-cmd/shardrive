@@ -8,10 +8,10 @@ This is a private demo workspace. It is deleted automatically within two days.
 Things to try:
 
 - Drop several files or a whole folder anywhere on the page.
-- Upload the same file twice. The second copy uses no extra storage.
+- Upload the same file twice. The second copy takes no extra space.
 - Open this file, edit it and save. Every save becomes a version you can restore.
 - Switch between list, grid and matrix views.
-- Ask the document agents: "Compare the two storage proposals".
+- Press Ask and let the document agents answer a question.
 `,
   "Proposals/Storage proposal A.md": `# Proposal A: Managed object storage
 
