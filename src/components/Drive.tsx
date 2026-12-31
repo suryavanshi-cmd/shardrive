@@ -23,7 +23,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError } from "@/lib/client";
-import { bytes, type Kind, kindOf } from "@/lib/format";
+import { bytes, type Kind, kindOf, plural } from "@/lib/format";
 import type { PublicNode, WorkspaceView } from "@/lib/types";
 import { fromDrop, fromInput, type Source, uploadAll, type UploadItem } from "@/lib/uploader";
 import { AgentPanel } from "./AgentPanel";
@@ -306,7 +306,7 @@ export function Drive({ initial }: { initial: WorkspaceView }) {
             {bytes(view.usage.stored)} of {bytes(view.usage.quota)}
           </b>
           <small className="muted">
-            {saved > 0 ? `${bytes(saved)} saved by sharing chunks` : `${view.usage.chunks} chunks stored`}
+            {saved > 0 ? `${bytes(saved)} saved by sharing chunks` : `${plural(view.usage.chunks, "chunk")} stored`}
           </small>
           {view.kind === "guest" && <small className="muted">Demo workspace, deleted within two days</small>}
         </div>

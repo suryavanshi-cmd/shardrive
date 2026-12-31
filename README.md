@@ -50,6 +50,8 @@ npm test
 
 On S3, add a lifecycle rule that deletes objects under `guest/` after two days. Vercel Blob and the Google Cloud script handle this already.
 
+On Vercel the agents use the AI Gateway, which needs a payment card on the account before its free credit works. Without it they answer with exact quotes.
+
 Set `OWNER_KEY` to turn on the permanent owner workspace.
 
 ## Test coverage

@@ -49,6 +49,16 @@ describe("agent swarm", () => {
     expect(readers).toHaveLength(2);
   });
 
+  it("compares the documents that match, with their key facts", async () => {
+    const other = { id: "c", name: "Notes.txt", text: "The canteen menu changes every Monday and Thursday." };
+    const events: AgentEvent[] = [];
+    await runSwarm("Compare the proposals", [...docs, other], null, (e) => events.push(e));
+    const result = events.at(-1);
+    if (result?.type !== "result") throw new Error("No result");
+    expect(new Set(result.citations.map((c) => c.doc))).toEqual(new Set(["a", "b"]));
+    expect(result.answer).toContain("95 dollars");
+  });
+
   it("drops invented quotes", async () => {
     const { result } = await run("cost", fake("Proposal A is completely free", "It is free [1]"));
     expect(result.citations).toEqual([]);

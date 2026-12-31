@@ -67,12 +67,16 @@ export function localPlan(goal: string): Plan {
 
 const sentences = (text: string) =>
   text
+    .split("\n")
+    .filter((line) => !/^\s*#/.test(line))
+    .join("\n")
     .split(/(?<=[.!?।])\s+|\n+/)
-    .map((s) => s.replace(/^[#>*\-\s]+/, "").trim())
+    .map((s) => s.replace(/^[>*\-\s]+/, "").trim())
     .filter((s) => s.length > 25 && s.length < 400);
 
 function localFindings(passages: Passage[], goal: string, task: Plan["task"], limit: number): Finding[] {
   const terms = new Set(queryTerms(goal));
+  const broad = task === "summarize" || task === "compare";
   const rows = passages.flatMap((p) => sentences(p.text).map((text) => ({ p, text, tokens: tokenize(text) })));
   const common = new Map<string, number>();
   for (const row of rows)
@@ -85,11 +89,11 @@ function localFindings(passages: Passage[], goal: string, task: Plan["task"], li
       if (terms.has(token)) hits++;
       central += common.get(token) ?? 0;
     }
-    return hits * 10 + (central / Math.sqrt(unique.size || 1)) * (task === "summarize" ? 1 : 0.1);
+    return hits * 10 + (central / Math.sqrt(unique.size || 1)) * (broad ? 1 : 0.1);
   };
   return rows
     .map((row, i) => ({ row, i, score: score(row.tokens) }))
-    .filter(({ row, score: s }) => task === "summarize" || (s >= 10 && row.tokens.some((t) => terms.has(t))))
+    .filter(({ row, score: s }) => broad || (s >= 10 && row.tokens.some((t) => terms.has(t))))
     .sort((a, b) => b.score - a.score)
     .slice(0, limit)
     .sort((a, b) => a.i - b.i)
@@ -181,7 +185,12 @@ export async function runSwarm(
   );
 
   const byDoc = Map.groupBy(ranked, (p) => p.doc);
-  const targets = [...byDoc.values()].slice(0, MAX_READERS);
+  // A comparison reads only the documents it names, as long as at least two of them match.
+  const named = new Set(bm25(passages, goal).map((hit) => hit.passage.doc));
+  const focused = plan.task === "compare" && named.size >= 2;
+  const targets = [...byDoc]
+    .flatMap(([doc, group]) => (focused && !named.has(doc) ? [] : [group]))
+    .slice(0, MAX_READERS);
   if (!targets.length) {
     emit({
       type: "result",
@@ -197,7 +206,7 @@ export async function runSwarm(
     let used = 0;
     const context = group.filter((p) => (used += p.text.length) <= CONTEXT).sort((a, b) => a.index - b.index);
     const name = group[0]!.name;
-    const limit = plan.task === "summarize" ? 4 : 3;
+    const limit = plan.task === "answer" ? 3 : 4;
     return agent<Finding[]>(
       `reader-${i + 1}`,
       `Reader ${i + 1}`,
